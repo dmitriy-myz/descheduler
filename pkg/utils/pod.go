@@ -147,29 +147,27 @@ func PodRequestsAndLimits(pod *v1.Pod) (v1.ResourceList, v1.ResourceList) {
 
 // PodToleratesTaints returns true if a pod tolerates one node's taints
 func PodToleratesTaints(ctx context.Context, pod *v1.Pod, taintsOfNodes map[string][]v1.Taint) bool {
+	// Only check taints that are hard scheduling constraints.
+	// PreferNoSchedule is a soft preference and should not prevent eviction.
+	isHardTaint := func(t *v1.Taint) bool {
+		return t.Effect == v1.TaintEffectNoSchedule || t.Effect == v1.TaintEffectNoExecute
+	}
+
 	for nodeName, taintsForNode := range taintsOfNodes {
-		if len(pod.Spec.Tolerations) >= len(taintsForNode) {
+		if TolerationsTolerateTaintsWithFilter(ctx, pod.Spec.Tolerations, taintsForNode, isHardTaint) {
+			return true
+		}
 
-			if TolerationsTolerateTaintsWithFilter(ctx, pod.Spec.Tolerations, taintsForNode, nil) {
-				return true
-			}
-
-			if klog.V(5).Enabled() {
-				for i := range taintsForNode {
-					if !TolerationsTolerateTaint(ctx, pod.Spec.Tolerations, &taintsForNode[i]) {
-						klog.V(5).InfoS("Pod doesn't tolerate node taint",
-							"pod", klog.KObj(pod),
-							"nodeName", nodeName,
-							"taint", fmt.Sprintf("%s:%s=%s", taintsForNode[i].Key, taintsForNode[i].Value, taintsForNode[i].Effect),
-						)
-					}
+		if klog.V(5).Enabled() {
+			for i := range taintsForNode {
+				if isHardTaint(&taintsForNode[i]) && !TolerationsTolerateTaint(ctx, pod.Spec.Tolerations, &taintsForNode[i]) {
+					klog.V(5).InfoS("Pod doesn't tolerate node taint",
+						"pod", klog.KObj(pod),
+						"nodeName", nodeName,
+						"taint", fmt.Sprintf("%s:%s=%s", taintsForNode[i].Key, taintsForNode[i].Value, taintsForNode[i].Effect),
+					)
 				}
 			}
-		} else {
-			klog.V(5).InfoS("Pod doesn't tolerate nodes taint, count mismatch",
-				"pod", klog.KObj(pod),
-				"nodeName", nodeName,
-			)
 		}
 	}
 	return false
